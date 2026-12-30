@@ -4,7 +4,26 @@ Synchronize **Spoolman** filament inventory into **OrcaSlicer** user filament pr
 
 Python 3.11+ (standard library only). **Dry-run by default.**
 
-## Quick start
+## Debian / Ubuntu installation
+
+Download the `.deb` from [Releases](https://github.com/painlessjeff2016/SpoolSync/releases) (when available), or from the `spoolsync-deb` artifact of a successful GitHub Actions run. Extract the Actions ZIP first if applicable. Install the package using APT:
+
+```bash
+sudo apt install ./spoolsync_0.1.0_all.deb
+```
+
+Requires Debian/Ubuntu with Python 3.11 or newer (e.g. Debian 12/13). The package is architecture-independent and uses the system Python; no virtual environment or pip is needed. It installs `/usr/bin/spoolsync` and a configuration example under `/usr/share/doc/spoolsync/`. Run as your normal desktop user, **not with sudo**. Your existing per-user config remains untouched during install, upgrade and removal.
+
+For first-time configuration after installation:
+
+```bash
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/spoolsync"
+cp -n /usr/share/doc/spoolsync/config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/spoolsync/config.toml"
+```
+
+Edit `config.toml` as described below. Then run `spoolsync` to preview, and `spoolsync --sync` with OrcaSlicer closed to apply. `spoolsync --version` shows the installed version. Remove the package with `sudo apt remove spoolsync` (your user config is kept).
+
+## Quick start from source
 
 Copy the example configuration into your local config directory:
 
@@ -47,6 +66,16 @@ Configuration stays on your machine. Command-line options override config settin
 ## Archived spools and cloud synchronization
 
 Archived-only filaments are not newly created. Existing cloud-synced presets are **not deleted by SpoolSync**: delete them within OrcaSlicer to let cloud sync record the deletion. Old misclassified presets are also not automatically removed. Review before manually deleting any old profiles in OrcaSlicer.
+
+## Build the Debian package
+
+On Debian or Ubuntu with Python 3.11+ and `dpkg-deb` installed:
+
+```bash
+sh scripts/build-deb.sh
+```
+
+The package is written to `dist/`. No root privileges are required to build. The package version comes from `spoolsync --version` (the version in the Python source). The GitHub Actions workflow runs the tests, builds the `.deb`, installs it for a CLI smoke test, and uploads the package as an artifact. To publish a release, push a `v` tag matching the source version (e.g. `v0.1.0`); the workflow publishes the verified package after tests succeed.
 
 ## Tests
 

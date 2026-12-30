@@ -17,6 +17,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+VERSION = "0.1.0"
+
 PARENTS = {
     "Bambu PLA Basic": "Bambu PLA Basic @System",
     "Bambu PLA Glow": "Bambu PLA Glow @System",
@@ -241,6 +243,7 @@ def default_orca_dir(installation="auto", user_uuid=None):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"spoolsync {VERSION}")
     parser.add_argument("--config", type=Path, help="Config file (default: $XDG_CONFIG_HOME/spoolsync/config.toml or ~/.config/spoolsync/config.toml)")
     parser.add_argument("--url", help="Spoolman base URL (overrides config)")
     parser.add_argument("--orca-dir", help="Orca user filament directory (overrides config and discovery)")
