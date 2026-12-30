@@ -2,27 +2,36 @@
 
 Synchronize **Spoolman** filament inventory into **OrcaSlicer** user filament presets, retaining one preset per filament/color and tracking the selected physical spool ID through `filament_notes`.
 
-Pure Python standard library. **Dry-run by default.**
+Python 3.11+ (standard library only). **Dry-run by default.**
 
 ## Quick start
 
-```bash
-python3 spoolman_orca_sync.py --url http://YOUR-SPOOLMAN-HOST:7912
-```
-
-Review output, close OrcaSlicer, then run with `--sync`.
+Copy the example configuration into your local config directory:
 
 ```bash
-python3 spoolman_orca_sync.py --url http://YOUR-SPOOLMAN-HOST:7912 --sync
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/spoolsync"
+cp -n config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/spoolsync/config.toml"
 ```
 
-SpoolSync auto-detects native/Flatpak Orca installations but the default user UUID is specific to the original author's configuration. **Specify `--orca-dir` to point to your own `user/<uuid>/filament` directory**.
+Edit the local file to set your Spoolman URL. With a single OrcaSlicer user preset directory, automatic discovery is sufficient. If there are multiple candidates, set `installation` (native or flatpak), `user_uuid` (the directory name under `user/`, including `default` for a local profile), or the explicit `filament_dir`. SpoolSync refuses to guess between multiple candidates.
+
+Run a dry-run, review the output, then close OrcaSlicer before applying:
+
+```bash
+python3 spoolman_orca_sync.py
+python3 spoolman_orca_sync.py --sync
+```
+
+Configuration stays on your machine. Command-line options override config settings; an explicit `--orca-dir` overrides all directory discovery. CLI-only use with `--url` and `--orca-dir` still works. Writes always require an explicit `--sync` (including watch mode).
 
 ## CLI options
 
+- `--config PATH`: Use an alternative TOML file.
+- `--url URL`: Override the configured Spoolman URL.
 - `--orca-dir PATH`: Path to OrcaSlicer user filament presets.
 - `--spool "Bambu PLA Basic - Blue=4"`: Select physical spool when there are multiple active spools; repeatable.
-- `--sync-nozzle-temp`: Also synchronize nozzle/initial-layer nozzle temps from Spoolman (otherwise preserve existing nozzle tuning).
+- `--sync-bed-temp` / `--no-sync-bed-temp`: Override textured bed temperature sync (default on).
+- `--sync-nozzle-temp` / `--no-sync-nozzle-temp`: Also synchronize nozzle/initial-layer nozzle temps from Spoolman (otherwise preserve existing nozzle tuning).
 - `--sync`: Apply proposed changes.
 - `--watch SECONDS`: Repeat sync (minimum 60 sec, requires `--sync`); avoid while OrcaSlicer is open, especially with cloud sync enabled.
 

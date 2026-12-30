@@ -7,10 +7,12 @@ No printer G-code is changed.
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -108,7 +110,7 @@ def select_parent(parent, available):
     return None
 
 
-def updates(f, sync_nozzle=False):
+def updates(f, sync_nozzle=False, sync_bed=True):
     result = {}
     raw = f.get("color_hex")
     if raw:
@@ -116,7 +118,7 @@ def updates(f, sync_nozzle=False):
         if re.fullmatch(r"[0-9A-F]{6}([0-9A-F]{2})?", raw):
             result["default_filament_colour"] = ["#" + raw]
     bed_temp = f.get("settings_bed_temp")
-    if bed_temp is not None and not isinstance(bed_temp, bool):
+    if sync_bed and bed_temp is not None and not isinstance(bed_temp, bool):
         try:
             temp = float(bed_temp)
             if 0 < temp <= 110:
@@ -170,12 +172,106 @@ def get_catalogue(url, endpoint="filament"):
     return data
 
 
-def default_orca_dir():
+def config_home():
+    raw = os.environ.get("XDG_CONFIG_HOME")
+    return Path(raw) if raw and Path(raw).is_absolute() else Path.home() / ".config"
+
+
+def default_config_path():
+    return config_home() / "spoolsync" / "config.toml"
+
+
+def load_config(path, required=False):
+    """Missing default config is allowed for CLI-only use."""
+    try:
+        with path.open("rb") as stream:
+            cfg = tomllib.load(stream)
+    except FileNotFoundError:
+        if required:
+            raise ValueError(f"Configuration file not found: {path}")
+        return {}
+    schema = {
+        "spoolman": {"url": str},
+        "orca": {"installation": str, "user_uuid": str, "filament_dir": str},
+        "sync": {"bed_temperature": bool, "nozzle_temperature": bool},
+    }
+    for section, values in cfg.items():
+        if section not in schema or not isinstance(values, dict):
+            raise ValueError(f"Unknown or invalid config section: {section}")
+        for key, value in values.items():
+            expected = schema[section].get(key)
+            if expected is None or type(value) is not expected:
+                raise ValueError(f"Unknown or invalid config option: {section}.{key}")
+            if expected is str and not value.strip():
+                raise ValueError(f"Empty config option: {section}.{key}")
+    return cfg
+
+
+def default_orca_dir(installation="auto", user_uuid=None):
+    """Resolve one unambiguous existing Linux Orca user preset directory."""
     home = Path.home()
-    suffix = Path("user/01361c6f-c7fa-470b-80ad-b1216ec1e938/filament")
-    flatpak = home / ".var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer" / suffix
-    native = home / ".config/OrcaSlicer" / suffix
-    return flatpak if flatpak.is_dir() else native
+    roots = {
+        "flatpak": home / ".var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer",
+        "native": config_home() / "OrcaSlicer",
+    }
+    if installation not in ("auto", *roots):
+        raise ValueError("orca.installation must be auto, flatpak or native")
+    if user_uuid is not None and (
+        not re.fullmatch(r"[A-Za-z0-9_-]+", user_uuid)
+    ):
+        raise ValueError("orca.user_uuid must be a single user directory name")
+    candidates = []
+    for kind, root in roots.items():
+        if installation != "auto" and installation != kind:
+            continue
+        users = root / "user"
+        if user_uuid is not None:
+            paths = [users / user_uuid / "filament"]
+        else:
+            paths = sorted(users.glob("*/filament"))
+        candidates.extend(path for path in paths if path.is_dir())
+    if len(candidates) == 1:
+        return candidates[0]
+    hint = "Set [orca] installation and user_uuid in config.toml, or pass --orca-dir."
+    if not candidates:
+        raise ValueError(f"No OrcaSlicer user filament directory found. {hint}")
+    raise ValueError("Multiple OrcaSlicer user filament directories found:\n  "
+                     + "\n  ".join(map(str, candidates)) + "\n" + hint)
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, help="Config file (default: $XDG_CONFIG_HOME/spoolsync/config.toml or ~/.config/spoolsync/config.toml)")
+    parser.add_argument("--url", help="Spoolman base URL (overrides config)")
+    parser.add_argument("--orca-dir", help="Orca user filament directory (overrides config and discovery)")
+    parser.add_argument("--spool", action="append", default=[], metavar="PRESET=ID", help="Select physical spool for a named preset; repeatable")
+    parser.add_argument("--sync-bed-temp", action=argparse.BooleanOptionalAction, default=None, help="Synchronize textured bed temperatures (default: enabled)")
+    parser.add_argument("--sync-nozzle-temp", action=argparse.BooleanOptionalAction, default=None, help="Synchronize nozzle temperatures (default: disabled)")
+    parser.add_argument("--sync", action="store_true", help="Apply proposed changes (default: dry-run)")
+    parser.add_argument("--watch", type=int, metavar="SECONDS", help="Repeat every N seconds (minimum 60); requires --sync")
+    args = parser.parse_args(argv)
+    try:
+        cfg = load_config((args.config or default_config_path()).expanduser(), required=args.config is not None)
+        orca = cfg.get("orca", {})
+        settings = cfg.get("sync", {})
+        args.url = args.url or cfg.get("spoolman", {}).get("url")
+        if not args.url:
+            raise ValueError("Set [spoolman] url in config.toml or pass --url")
+        if args.sync_bed_temp is None:
+            args.sync_bed_temp = settings.get("bed_temperature", True)
+        if args.sync_nozzle_temp is None:
+            args.sync_nozzle_temp = settings.get("nozzle_temperature", False)
+        directory = args.orca_dir or orca.get("filament_dir")
+        if directory:
+            args.orca_dir = str(Path(directory).expanduser().resolve())
+        else:
+            args.orca_dir = str(default_orca_dir(orca.get("installation", "auto"), orca.get("user_uuid")))
+        if args.watch is not None and (args.watch < 60 or not args.sync):
+            raise ValueError("--watch requires --sync and an interval of at least 60 seconds")
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    return args
+
 
 
 def run(args):
@@ -254,7 +350,7 @@ def run(args):
                 continue
             new = dict(old)
             new["compatible_printers"] = []
-            new.update(updates(f, args.sync_nozzle_temp))
+            new.update(updates(f, args.sync_nozzle_temp, args.sync_bed_temp))
             if old.get("inherits") != parent:
                 if preferred == "Bambu PETG Matte @System" and old.get("inherits") in ("Generic PETG @System", FALLBACKS[preferred]):
                     new["inherits"] = parent
@@ -284,7 +380,7 @@ def run(args):
                 changes = {k: (old.get(k), new[k]) for k in new if old.get(k) != new[k]}
                 planned.append((path, new, False, changes))
         else:
-            values = updates(f, args.sync_nozzle_temp)
+            values = updates(f, args.sync_nozzle_temp, args.sync_bed_temp)
             if "default_filament_colour" not in values:
                 print(f"SKIP new preset {name!r}: missing valid colour")
                 continue
@@ -341,16 +437,8 @@ def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", required=True, help="Spoolman base URL")
-    parser.add_argument("--orca-dir", default=str(default_orca_dir()))
-    parser.add_argument("--spool", action="append", default=[], metavar="PRESET=ID", help="Select physical spool for a named preset; repeatable")
-    parser.add_argument("--sync-nozzle-temp", action="store_true", help="Also synchronize nozzle temperatures from Spoolman")
-    parser.add_argument("--sync", action="store_true", help="Apply proposed changes (default: dry-run)")
-    parser.add_argument("--watch", type=int, metavar="SECONDS", help="Repeat every N seconds (minimum 60); requires --sync")
-    args = parser.parse_args()
-    if args.watch is not None and (args.watch < 60 or not args.sync):
-        parser.error("--watch requires --sync and an interval of at least 60 seconds")
+    args = parse_args()
+    print(f"OrcaSlicer filament directory: {args.orca_dir}")
     while True:
         try:
             run(args)

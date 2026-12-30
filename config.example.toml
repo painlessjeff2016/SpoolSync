@@ -1,0 +1,13 @@
+# Copy to ~/.config/spoolsync/config.toml (or $XDG_CONFIG_HOME/spoolsync/config.toml).
+[spoolman]
+url = "http://YOUR-SPOOLMAN-HOST:7912"
+
+[orca]
+# auto detects native and Flatpak installations; ambiguous profiles require a choice.
+installation = "auto"
+# user_uuid = "YOUR-ORCA-USER-UUID"  # Or "default" for a local account.
+# filament_dir = "~/.config/OrcaSlicer/user/default/filament"  # Overrides discovery.
+
+[sync]
+bed_temperature = true
+nozzle_temperature = false
